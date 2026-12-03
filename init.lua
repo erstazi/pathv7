@@ -101,6 +101,54 @@ local np_column = {
 
 dofile(minetest.get_modpath("pathv7") .. "/nodes.lua")
 
+-- Privilege required to dig pathv7-generated nodes.
+minetest.register_privilege("pathv7", {
+    description = "Can dig and remove pathv7 nodes",
+    give_to_singleplayer = false,
+})
+
+local pathv7_node_names = {
+    "pathv7:bridgewood",
+    "pathv7:stairn",
+    "pathv7:stairs",
+    "pathv7:staire",
+    "pathv7:stairw",
+    "pathv7:stairne",
+    "pathv7:stairnw",
+    "pathv7:stairse",
+    "pathv7:stairsw",
+}
+
+local function pathv7_can_dig(pos, player)
+    return player
+        and minetest.check_player_privs(player:get_player_name(), {pathv7 = true})
+end
+
+local function pathv7_on_dig(pos, node, digger)
+    if not digger or not digger:is_player() then
+        return
+    end
+
+    if not pathv7_can_dig(pos, digger) then
+        minetest.chat_send_player(
+            digger:get_player_name(),
+            "You need the 'pathv7' privilege to remove pathv7 nodes."
+        )
+        return
+    end
+
+    -- Use the normal node-dig handler so protection, drops, tools, and
+    -- normal digging behavior continue to work.
+    minetest.node_dig(pos, node, digger)
+end
+
+for _, node_name in ipairs(pathv7_node_names) do
+    minetest.override_item(node_name, {
+        can_dig = pathv7_can_dig,
+        on_dig = pathv7_on_dig,
+    })
+end
+
 
 -- Constants
 

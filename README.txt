@@ -6,3 +6,5 @@ See license.txt for license information
 
 Use with mapgen v7 only.
 Creates a worldwide network of paths, bridges and tunnels.
+Privilege: Players need the 'pathv7' privilege to dig pathv7 nodes.
+
