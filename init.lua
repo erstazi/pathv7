@@ -244,15 +244,19 @@ core.register_globalstep(function(dtime)
     )
 
     local candidates = {}
+
     for _, stair_pos in ipairs(nearby_stairs) do
-      for dz = -2, 2 do
-        for dx = -2, 2 do
-          local center = {
-            x = stair_pos.x + dx,
-            y = stair_pos.y,
-            z = stair_pos.z + dz,
-          }
-          candidates[core.hash_node_position(center)] = center
+      for dy = -1, 1 do
+        for dz = -2, 2 do
+          for dx = -2, 2 do
+            local center = {
+              x = stair_pos.x + dx,
+              y = stair_pos.y + dy,
+              z = stair_pos.z + dz,
+            }
+
+            candidates[core.hash_node_position(center)] = center
+          end
         end
       end
     end
