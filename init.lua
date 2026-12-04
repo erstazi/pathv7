@@ -135,18 +135,17 @@ for _, node_name in ipairs(pathv7_node_names) do
   })
 end
 
--- Existing pathv7 maps used default:junglewood for the solid walkway wood.
--- Convert it to pathv7:junglewood so it is protected like the rest of the
--- path.
+-- Existing pathv7 maps used default:junglewood for the walkway wood (and
+-- possibly for bridge understructure and columns). Convert it to
+-- pathv7:junglewood so it is protected like the rest of the path.
 --
--- A walkway is a band of wood with pathv7 stairs along both edges, so a
--- default:junglewood node counts as path wood when, walking in a straight
--- line along x or z at the same height, it lies between two pathv7 stairs.
--- What is above or below the path does not matter.
+-- Every pathv7 stair marks a path section, so any default:junglewood in a
+-- small box around a stair is converted, and a column of junglewood hanging
+-- below it (bridge columns) is followed down and converted too.
 --
--- This runs as an LBM: once per mapblock, the first time the block is loaded
--- after this code is installed. There is no per-player scanning at all.
--- To run it again over the whole world, change the LBM "name" below.
+-- This runs as an LBM: once per mapblock, the first time the block is loaded.
+-- There is no per-player scanning. To run it again over the whole world,
+-- change the LBM "name" below.
 
 local pathv7_stair_names = {
   "pathv7:stairn",
@@ -159,58 +158,52 @@ local pathv7_stair_names = {
   "pathv7:stairsw",
 }
 
-local pathv7_stair_set = {}
-for _, name in ipairs(pathv7_stair_names) do
-  pathv7_stair_set[name] = true
-end
+local REACH_XZ = 2      -- sideways reach around each stair
+local REACH_DOWN = 2    -- below the stair (bridge understructure)
+local REACH_UP = 1      -- above the stair (path height steps on slopes)
+local MAX_COLUMN = 64   -- longest bridge column to follow downwards
 
--- The wood band is 3 nodes wide, so give up after a few steps.
-local WOOD_RUN_MAX = 5
-local dir_x = {1, -1, 0, 0}
-local dir_z = {0, 0, 1, -1}
-
-local function migrate_from_stair(stair_pos)
-  local sx, sy, sz = stair_pos.x, stair_pos.y, stair_pos.z
-
-  for i = 1, 4 do
-    local run = {}
-
-    for step = 1, WOOD_RUN_MAX + 1 do
-      local pos = {x = sx + dir_x[i] * step, y = sy, z = sz + dir_z[i] * step}
-      local node = core.get_node_or_nil(pos)
-
-      if not node then
-        break
-      end
-
-      local name = node.name
-
-      if name == "default:junglewood" then
-        run[#run + 1] = {pos = pos, node = node}
-      elseif name ~= "pathv7:junglewood" then
-        -- Reached something else. Only convert if it is another path stair.
-        if pathv7_stair_set[name] then
-          for _, entry in ipairs(run) do
-            core.swap_node(entry.pos, {
-              name = "pathv7:junglewood",
-              param1 = entry.node.param1,
-              param2 = entry.node.param2,
-            })
-          end
-        end
-        break
-      end
-    end
-  end
+local function convert_junglewood(pos, node)
+  core.swap_node(pos, {
+    name = "pathv7:junglewood",
+    param1 = node.param1,
+    param2 = node.param2,
+  })
 end
 
 core.register_lbm({
-  label = "Convert pathv7 walkway wood",
-  name = "pathv7:convert_walkway_wood",
+  label = "Convert pathv7 junglewood",
+  name = "pathv7:convert_junglewood_2",
   nodenames = pathv7_stair_names,
   run_at_every_load = false,
   action = function(pos)
-    migrate_from_stair(pos)
+    local found = core.find_nodes_in_area(
+      {x = pos.x - REACH_XZ, y = pos.y - REACH_DOWN, z = pos.z - REACH_XZ},
+      {x = pos.x + REACH_XZ, y = pos.y + REACH_UP, z = pos.z + REACH_XZ},
+      "default:junglewood"
+    )
+
+    for _, p in ipairs(found) do
+      local node = core.get_node(p)
+
+      -- May already be converted by an earlier column walk.
+      if node.name == "default:junglewood" then
+        convert_junglewood(p, node)
+
+        local below = {x = p.x, y = p.y - 1, z = p.z}
+
+        for _ = 1, MAX_COLUMN do
+          local below_node = core.get_node_or_nil(below)
+
+          if not below_node or below_node.name ~= "default:junglewood" then
+            break
+          end
+
+          convert_junglewood(below, below_node)
+          below.y = below.y - 1
+        end
+      end
+    end
   end,
 })
 
