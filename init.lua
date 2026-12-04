@@ -135,30 +135,18 @@ for _, node_name in ipairs(pathv7_node_names) do
   })
 end
 
--- Existing pathv7 maps used default:junglewood for the solid 3x3 walkway
--- sections. Migrate those sections when a player comes nearby, but only
--- when the surrounding pathv7 stair pattern strongly identifies a generated
--- path section.
-local pathv7_stair_pattern = {
-  {-2, -2, "pathv7:stairne", true},
-  {-1, -2, "pathv7:stairn", false},
-  { 0, -2, "pathv7:stairn", false},
-  { 1, -2, "pathv7:stairn", false},
-  { 2, -2, "pathv7:stairnw", true},
-
-  {-2, -1, "pathv7:staire", false},
-  {-2,  0, "pathv7:staire", false},
-  {-2,  1, "pathv7:staire", false},
-  { 2, -1, "pathv7:stairw", false},
-  { 2,  0, "pathv7:stairw", false},
-  { 2,  1, "pathv7:stairw", false},
-
-  {-2,  2, "pathv7:stairse", true},
-  {-1,  2, "pathv7:stairs", false},
-  { 0,  2, "pathv7:stairs", false},
-  { 1,  2, "pathv7:stairs", false},
-  { 2,  2, "pathv7:stairsw", true},
-}
+-- Existing pathv7 maps used default:junglewood for the solid walkway wood.
+-- Convert it to pathv7:junglewood so it is protected like the rest of the
+-- path.
+--
+-- A walkway is a band of wood with pathv7 stairs along both edges, so a
+-- default:junglewood node counts as path wood when, walking in a straight
+-- line along x or z at the same height, it lies between two pathv7 stairs.
+-- What is above or below the path does not matter.
+--
+-- This runs as an LBM: once per mapblock, the first time the block is loaded
+-- after this code is installed. There is no per-player scanning at all.
+-- To run it again over the whole world, change the LBM "name" below.
 
 local pathv7_stair_names = {
   "pathv7:stairn",
@@ -171,101 +159,60 @@ local pathv7_stair_names = {
   "pathv7:stairsw",
 }
 
-local function migrate_pathv7_section(center)
-  local matching = 0
-  local matching_corners = 0
-  local matching_edges = 0
-
-  for _, entry in ipairs(pathv7_stair_pattern) do
-    local node = core.get_node_or_nil({
-      x = center.x + entry[1],
-      y = center.y,
-      z = center.z + entry[2],
-    })
-
-    if node and node.name == entry[3] then
-      matching = matching + 1
-      if entry[4] then
-        matching_corners = matching_corners + 1
-      else
-        matching_edges = matching_edges + 1
-      end
-    end
-  end
-
-  -- A full generated section normally matches all 16 positions. The lower
-  -- threshold tolerates partial overlap where path sections intersect.
-  if matching < 10 or matching_corners < 2 or matching_edges < 6 then
-    return 0
-  end
-
-  local converted = 0
-  for z = -1, 1 do
-    for x = -1, 1 do
-      local pos = {
-        x = center.x + x,
-        y = center.y,
-        z = center.z + z,
-      }
-      local node = core.get_node_or_nil(pos)
-
-      if node and node.name == "default:junglewood" then
-        core.swap_node(pos, {
-          name = "pathv7:junglewood",
-          param1 = node.param1,
-          param2 = node.param2,
-        })
-        converted = converted + 1
-      end
-    end
-  end
-
-  return converted
+local pathv7_stair_set = {}
+for _, name in ipairs(pathv7_stair_names) do
+  pathv7_stair_set[name] = true
 end
 
-local migration_timer = 0
-core.register_globalstep(function(dtime)
-  migration_timer = migration_timer + dtime
-  if migration_timer < 2 then
-    return
-  end
-  migration_timer = 0
+-- The wood band is 3 nodes wide, so give up after a few steps.
+local WOOD_RUN_MAX = 5
+local dir_x = {1, -1, 0, 0}
+local dir_z = {0, 0, 1, -1}
 
-  for _, player in ipairs(core.get_connected_players()) do
-    local p = player:get_pos()
-    local base = vector.round(p)
+local function migrate_from_stair(stair_pos)
+  local sx, sy, sz = stair_pos.x, stair_pos.y, stair_pos.z
 
-    -- Keep the scan local to each player. Path surfaces can vary in height,
-    -- so include a modest vertical range as well.
-    local nearby_stairs = core.find_nodes_in_area(
-      {x = base.x - 12, y = base.y - 4, z = base.z - 12},
-      {x = base.x + 12, y = base.y + 4, z = base.z + 12},
-      pathv7_stair_names
-    )
+  for i = 1, 4 do
+    local run = {}
 
-    local candidates = {}
+    for step = 1, WOOD_RUN_MAX + 1 do
+      local pos = {x = sx + dir_x[i] * step, y = sy, z = sz + dir_z[i] * step}
+      local node = core.get_node_or_nil(pos)
 
-    for _, stair_pos in ipairs(nearby_stairs) do
-      for dy = -1, 1 do
-        for dz = -2, 2 do
-          for dx = -2, 2 do
-            local center = {
-              x = stair_pos.x + dx,
-              y = stair_pos.y + dy,
-              z = stair_pos.z + dz,
-            }
+      if not node then
+        break
+      end
 
-            candidates[core.hash_node_position(center)] = center
+      local name = node.name
+
+      if name == "default:junglewood" then
+        run[#run + 1] = {pos = pos, node = node}
+      elseif name ~= "pathv7:junglewood" then
+        -- Reached something else. Only convert if it is another path stair.
+        if pathv7_stair_set[name] then
+          for _, entry in ipairs(run) do
+            core.swap_node(entry.pos, {
+              name = "pathv7:junglewood",
+              param1 = entry.node.param1,
+              param2 = entry.node.param2,
+            })
           end
         end
+        break
       end
     end
-
-    for _, center in pairs(candidates) do
-      migrate_pathv7_section(center)
-    end
   end
-end)
+end
+
+core.register_lbm({
+  label = "Convert pathv7 walkway wood",
+  name = "pathv7:convert_walkway_wood",
+  nodenames = pathv7_stair_names,
+  run_at_every_load = false,
+  action = function(pos)
+    migrate_from_stair(pos)
+  end,
+})
 
 -- Constants
 
